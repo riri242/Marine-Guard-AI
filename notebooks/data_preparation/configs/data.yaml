@@ -1,4 +1,4 @@
-# MarineGuard AI - YOLO11 Dataset Configuration
+# MarineGuard AI - YOLO26 Dataset Configuration
 path: ./MarineGuard_YOLO_Fixed
 train: images/train
 val: images/val
