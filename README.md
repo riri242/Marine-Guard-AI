@@ -16,7 +16,7 @@ The selected model is intended for imagery similar to the Bistrina environment r
 - Inspection history and saved review decisions.
 - Structured inspection summaries, with optional Gemini 3.1 Flash-Lite narratives.
 - Report editing and human approval before PDF export.
-- CSV export of detection and review records.
+- CSV export of detection and review records, and JSON export of structured inspection data.
 
 Model detections are suggestions, not confirmed findings. An image with no detections is not necessarily free of fishing gear.
 
@@ -37,9 +37,12 @@ Inspection records and structured summary
         +--> Optional Gemini narrative
         |
         v
+        +--> CSV detection records / JSON structured data
+        |
+        v
 Human report review and approval
         |
-        +--> PDF inspection report / CSV detection records
+        +--> Approved PDF inspection report
 ```
 
 The Streamlit application runs the committed checkpoint directly through the shared inference module. No separate inference server or training dataset is required at runtime. Gemini is optional; structured summaries remain available without an API key. Raw images are not sent to Gemini.
@@ -60,14 +63,17 @@ The selected original YOLO26n checkpoint was trained using the prepared **Marine
 |---|---:|---:|---:|
 | Training | 2,626 | 1,067 | 2,055 |
 | Validation | 178 | 7 | 71 |
-| External diagnostic (TrashCan) | 214 | — | — |
+| External diagnostic (TrashCan) | 214 | 127 | 117 |
+| Total | 3,018 | 1,201 | 2,243 |
+
+The prepared dataset contains 500 training background images and 100 validation background images (600 total), including the 300 additional training backgrounds listed above.
 
 Target class mapping:
 
 - **Net (0):** SeaClear net_plastic; TrashCan trash_net.
 - **Rope (1):** SeaClear rope_fiber and rope_plastic; TrashCan trash_rope.
 
-The research notebooks document annotation conversion, dataset verification, exploratory data analysis and source-camera splitting. The exact incorporation of the CleanSea-derived samples and additional backgrounds is not fully reconstructed. Raw datasets are not distributed in this repository.
+The research notebooks document annotation conversion, dataset verification, exploratory data analysis and separate source-camera splitting experiments. The original training/validation split is not established to be site-independent or camera-independent. The exact incorporation of the CleanSea-derived samples and additional backgrounds is not fully reconstructed. Raw datasets are not distributed in this repository.
 
 ## Model development
 
@@ -78,7 +84,9 @@ The research notebooks document annotation conversion, dataset verification, exp
 5. Conducted a separate SeaClear-only source-camera split experiment.
 6. Retained the **original YOLO26n checkpoint** as the application model.
 
-The original YOLO26n finalist run recorded 21 of its planned 30 epochs. The later SeaClear-only experiment used a different training distribution and its checkpoint is not deployed. Camera separation within Bistrina does not establish generalization to new locations.
+The original finalist training used the same prepared training/validation splits and consistent settings (640 × 640 input, batch size 8, SGD, initial learning rate 0.01, seed 42). Screening was configured for up to 20 epochs and finalist training for up to 30 epochs. The original YOLO26n run was interrupted during epoch 21; its best saved checkpoint was retained. Augmentations included HSV adjustments, translation, scaling, horizontal flipping and mosaic.
+
+The later SeaClear-only cross-camera experiment used 1,461 training images and 850 validation images; its checkpoint is not deployed. Camera separation within Bistrina does not establish generalization to new locations.
 
 ### Selected model results
 
@@ -93,14 +101,39 @@ Recorded metrics on the original 178-image validation split:
 
 Application inference uses 640px input and provisional class-specific confidence thresholds of **0.25 for Net** and **0.15 for Rope**.
 
-The TrashCan external diagnostic achieved **0.175% mAP50–95**, demonstrating a substantial cross-domain limitation. The original validation set contains only seven Net annotations, making class-specific estimates uncertain. TrashCan was consulted during development and should not be treated as an untouched final test.
+### Internal and external evaluation
+
+The [final Kaggle evaluation notebook](notebooks/model_development/07.2_final_model_evaluation_reporting%28Kaggle%29.ipynb) records the following metrics, including macro F1-score (the unweighted mean of the two class-wise F1-scores calculated from their reported precision and recall):
+
+| Metric | Original validation (178 images) | TrashCan external diagnostic (214 images) |
+|---|---:|---:|
+| Precision | 69.72% | 1.59% |
+| Recall | 66.75% | 4.11% |
+| Macro F1-score | 61.24% | 2.29% |
+| mAP50 | 53.34% | 0.51% |
+| mAP50–95 | 32.71% | 0.175% |
+
+The external results demonstrate a substantial cross-domain limitation. The original validation set contains only seven Net annotations, making class-specific estimates uncertain. TrashCan was consulted during development and should not be treated as an untouched final test. These object-detection metrics are distinct from the image-level benchmark below.
 
 See [recorded research figures](reports/figures/README.md) and the [model development notebooks](notebooks/model_development/) for supporting evidence.
+
+## Human vs. AI benchmark
+
+A small exploratory benchmark compared four human reviewers with the selected YOLO26n model on the same 30 images sampled from the TrashCan external diagnostic split of MarineGuard_YOLO_Fixed (15 Net and 15 Rope images). Humans selected image-level classes in a standalone browser tool; YOLO26n used the highest-confidence detection (Top-1) with a uniform confidence threshold of 0.25 on CPU. The recorded sample results are:
+
+| Method | Image-level accuracy | Average time per image | Total time (30 images) |
+|---|---:|---:|---:|
+| Human manual classification (mean, n=4) | 75.83% | 2.397 s | 71.91 s |
+| YOLO26n Top-1 inference | 63.33% | 55.7 ms | 1.67 s |
+
+The model produced at least one target-class detection in 26 of 30 images (86.7%). The recorded inference time was approximately 43× faster than the human classification baseline (97.7% lower measured time). This is **not** a measured reduction in complete inspection time: human verification, report preparation, upload/network latency and full application workflow timing were not measured. The four images without detections still contained labeled fishing gear. The benchmark does not establish localization accuracy or safe automatic exclusion of unflagged images.
+
+Supporting notebooks: [benchmark kit preparation](scripts/experiment_prepare_benchmark_kit.ipynb) and [benchmark analysis and recorded results](scripts/experiment_analyze_benchmark_results.ipynb). Reviewer names and source CSV filenames are excluded from the published analysis; raw participant records and the ground-truth key should remain private. The small, positive-only sample and four reviewers limit generalization.
 
 ## Repository structure
 
 ```text
-Marine-Guard-AI-/
+Marine-Guard-AI/
 ├── .github/workflows/           # Automated repository and model checks
 ├── .streamlit/                  # Streamlit configuration
 ├── app/
@@ -112,8 +145,6 @@ Marine-Guard-AI-/
 │   ├── inference.py             # Shared YOLO inference
 │   ├── streamlit_app.py         # Application entry point
 │   └── ui_theme.py              # Interface styling
-├── docs/
-│   └── reviewer_evaluation.md   # Reviewer study and testing protocol
 ├── models/
 │   └── best.pt                  # Selected original YOLO26n checkpoint
 ├── notebooks/
@@ -123,6 +154,8 @@ Marine-Guard-AI-/
 │   └── figures/                 # Recorded experimental figures
 ├── scripts/
 │   ├── benchmark_batch.py
+│   ├── experiment_prepare_benchmark_kit.ipynb
+│   ├── experiment_analyze_benchmark_results.ipynb
 │   ├── generate_report_figures.py
 │   ├── reproduce_evaluation.py
 │   ├── smoke_test_app.py
@@ -137,8 +170,8 @@ Marine-Guard-AI-/
 Use Python 3.11 (the version used in GitHub Actions). From the repository root:
 
 ```bash
-git clone https://github.com/riri242/Marine-Guard-AI-.git
-cd Marine-Guard-AI-
+git clone https://github.com/riri242/Marine-Guard-AI.git
+cd Marine-Guard-AI
 python -m venv .venv
 ```
 
@@ -217,7 +250,7 @@ Run these commands from the repository root:
 
 The smoke test and batch benchmark use application dependencies; figure generation requires the research dependencies. Smoke testing checks integration, not detection accuracy. Batch benchmarking measures local image loading, inference, annotation and PNG encoding, not full browser-to-server response time.
 
-The [reviewer evaluation protocol](docs/reviewer_evaluation.md) describes a comparison of manual and AI-assisted review, including review duration and correction quality. It is a study protocol, not evidence of measured reviewer time savings. Keep participant-level data private and publish only authorized aggregate results.
+The [benchmark preparation notebook](scripts/experiment_prepare_benchmark_kit.ipynb) and [analysis notebook](scripts/experiment_analyze_benchmark_results.ipynb) document the separate human-classification versus model-inference comparison. They require authorized local inputs and contain machine-specific paths; the preparation notebook recreates its output kit directory, so run it only on an appropriate working copy. Recorded results are not evidence of measured human-assisted workflow time savings.
 
 ## Limitations and future work
 
@@ -225,7 +258,7 @@ The [reviewer evaluation protocol](docs/reviewer_evaluation.md) describes a comp
 - Additional independent marine locations, camera sources and representative annotations are needed.
 - Incomplete reconstruction of the original additional training samples limits full training reproducibility.
 - Numerical acceptance targets were not established before training; class-specific Net oversampling was not implemented.
-- Reviewer time savings and full deployed application latency have not been established by the documented protocol.
+- The small human-versus-model benchmark measured classification and inference time, not human-assisted inspection time or full deployed application latency.
 - Gemini output requires human review and is not authoritative evidence of underwater conditions.
 
 MarineGuard AI remains a research and demonstration prototype. Future work includes broader dataset coverage, stronger independent evaluation and measured human-review benefits.
